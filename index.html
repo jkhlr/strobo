@@ -1,0 +1,155 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>Strobo</title>
+<!-- PWA: manifest and theme color -->
+<link rel="manifest" href="manifest.json">
+<meta name="theme-color" content="#000000">
+<link rel="apple-touch-icon" href="icons/icon-192.svg">
+<style>
+  html,body { height:100%; margin:0; }
+  body {
+    display:flex;
+    align-items:center;
+    justify-content:center;
+    background:#000;
+    color:#fff;
+    font-family:system-ui,Segoe UI,Roboto,Helvetica,Arial,sans-serif;
+    user-select:none;
+    overflow:hidden;
+  }
+  .controls {
+    position:fixed;
+    left:12px;
+    top:12px;
+    background:rgba(0,0,0,0.5);
+    color:#fff;
+    padding:8px;
+    border-radius:8px;
+    backdrop-filter: blur(4px);
+    z-index:10;
+  }
+  .controls input[type=number] { width:80px; }
+  button { margin-left:6px; }
+</style>
+</head>
+<body>
+  <div class="controls">
+    <label for="hz">Hz:</label>
+    <input id="hz" type="number" min="0.1" step="0.1" value="1" />
+    <button id="start">Start</button>
+    <button id="stop" disabled>Stop</button>
+    <button id="fs">Full Screen</button>
+    <label for="hz">Hz:</label>
+  </div>
+<script>
+(() => {
+  const hzInput = document.getElementById('hz');
+  const startBtn = document.getElementById('start');
+  const stopBtn = document.getElementById('stop');
+  const fsBtn = document.getElementById('fs');
+  let running = false;
+  let colorIsWhite = false;
+  let nextToggleTime = 0;
+  let halfPeriod = 500; // ms, will be updated
+  let timeoutId = null;
+
+  function updateHalfPeriod() {
+    const hz = Math.max(0.1, parseFloat(hzInput.value) || 1);
+    const periodMs = 1000 / hz; // full cycle in ms
+    halfPeriod = periodMs / 2;  // time between color toggles
+  }
+
+  function applyColor(white) {
+    colorIsWhite = white;
+    document.body.style.background = white ? '#fff' : '#000';
+    document.body.style.color = white ? '#000' : '#fff';
+  }
+
+  function scheduleTick() {
+    if (!running) return;
+    const now = performance.now();
+    const delay = Math.max(0, nextToggleTime - now);
+    timeoutId = setTimeout(tick, delay);
+  }
+
+  function tick() {
+    if (!running) return;
+    applyColor(!colorIsWhite);
+    // advance nextToggleTime by exact halfPeriod to minimize drift
+    nextToggleTime += halfPeriod;
+    // if we're already past the scheduled time (long delay), catch up:
+    const now = performance.now();
+    if (nextToggleTime < now) {
+      const missed = Math.floor((now - nextToggleTime) / halfPeriod) + 1;
+      nextToggleTime += missed * halfPeriod;
+    }
+    scheduleTick();
+  }
+
+  function start() {
+    if (running) return;
+    updateHalfPeriod();
+    running = true;
+    startBtn.disabled = true;
+    stopBtn.disabled = false;
+    // start immediately toggled to opposite color after halfPeriod:
+    nextToggleTime = performance.now() + halfPeriod;
+    // ensure an initial color state
+    applyColor(false);
+    scheduleTick();
+  }
+
+  function stop() {
+    running = false;
+    startBtn.disabled = false;
+    stopBtn.disabled = true;
+    if (timeoutId != null) {
+      clearTimeout(timeoutId);
+      timeoutId = null;
+    }
+    applyColor(true);
+  }
+
+  startBtn.addEventListener('click', start);
+  stopBtn.addEventListener('click', stop);
+  hzInput.addEventListener('change', () => {
+    updateHalfPeriod();
+    // if running adjust schedule to use new halfPeriod
+    if (running) {
+      // reset schedule relative to now so change takes effect immediately
+      nextToggleTime = performance.now() + halfPeriod;
+      if (timeoutId != null) {
+        clearTimeout(timeoutId);
+        scheduleTick()
+      }
+
+    }
+  });
+
+  fsBtn.addEventListener('click', async () => {
+    try {
+      if (!document.fullscreenElement) await document.documentElement.requestFullscreen();
+      else await document.exitFullscreen();
+    } catch (e) { /* ignore */ }
+  });
+
+  // keyboard: Space toggles start/stop, Esc stops
+  window.addEventListener('keydown', (e) => {
+    if (e.code === 'Space') {
+      e.preventDefault();
+      running ? stop() : start();
+    } else if (e.code === 'Escape') {
+      stop();
+    }
+  });
+
+  // initialize
+  updateHalfPeriod();
+  applyColor(true);
+})();
+</script>
+</body>
+</html>
