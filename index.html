@@ -30,6 +30,11 @@
     border-radius:8px;
     backdrop-filter: blur(4px);
     z-index:10;
+    pointer-events: auto;
+  }
+  .controls.hidden {
+    opacity: 0;
+    pointer-events: none;
   }
   .controls input[type=number] { width:80px; }
   button { margin-left:6px; }
@@ -39,27 +44,63 @@
   <div class="controls">
     <label for="hz">Hz:</label>
     <input id="hz" type="number" min="0.1" step="0.1" value="1" />
-    <button id="start">Start</button>
-    <button id="stop" disabled>Stop</button>
-    <button id="fs">Full Screen</button>
-    <label for="hz">Hz:</label>
-  </div>
+    <label for="auto" style="margin-left:12px;">
+      <input id="auto" type="checkbox" /> Auto
+    </label>
+   </div>
 <script>
 (() => {
   const hzInput = document.getElementById('hz');
-  const startBtn = document.getElementById('start');
-  const stopBtn = document.getElementById('stop');
-  const fsBtn = document.getElementById('fs');
+  const controls = document.querySelector('.controls');
+  const autoCheckbox = document.getElementById('auto');
+
   let running = false;
   let colorIsWhite = false;
   let nextToggleTime = 0;
   let halfPeriod = 500; // ms, will be updated
   let timeoutId = null;
+  // auto mode state
+  let isAuto = false;
+  let autoIntervalId = null;
+  let autoHz = 1; // current Hz in auto mode (1..12)
+  const AUTO_STEP_SECONDS = 5;
+  const AUTO_MIN = 1;
+  const AUTO_MAX = 12;
+
+  function hideControls() {
+    controls.classList.add('hidden');
+    controls.setAttribute('aria-hidden', 'true');
+  }
+  function showControls() {
+    controls.classList.remove('hidden');
+    controls.setAttribute('aria-hidden', 'false');
+  }
 
   function updateHalfPeriod() {
     const hz = Math.max(0.1, parseFloat(hzInput.value) || 1);
     const periodMs = 1000 / hz; // full cycle in ms
     halfPeriod = periodMs / 2;  // time between color toggles
+  }
+
+  function startAutoCycle() {
+    stopAutoCycle();
+    autoHz = AUTO_MIN;
+    hzInput.value = String(autoHz);
+    updateHalfPeriod();
+    autoIntervalId = setInterval(advanceAutoHz, AUTO_STEP_SECONDS * 1000);
+  }
+
+  function stopAutoCycle() {
+    if (autoIntervalId != null) {
+      clearInterval(autoIntervalId);
+      autoIntervalId = null;
+    }
+  }
+
+  function advanceAutoHz() {
+    autoHz = autoHz >= AUTO_MAX ? AUTO_MIN : autoHz + 1;
+    hzInput.value = String(autoHz);
+    updateHalfPeriod();
   }
 
   function applyColor(white) {
@@ -78,13 +119,10 @@
   function tick() {
     if (!running) return;
     applyColor(!colorIsWhite);
-    // advance nextToggleTime by exact halfPeriod to minimize drift
     nextToggleTime += halfPeriod;
-    // if we're already past the scheduled time (long delay), catch up:
     const now = performance.now();
     if (nextToggleTime < now) {
-      const missed = Math.floor((now - nextToggleTime) / halfPeriod) + 1;
-      nextToggleTime += missed * halfPeriod;
+      nextToggleTime = now + halfPeriod;
     }
     scheduleTick();
   }
@@ -93,47 +131,53 @@
     if (running) return;
     updateHalfPeriod();
     running = true;
-    startBtn.disabled = true;
-    stopBtn.disabled = false;
-    // start immediately toggled to opposite color after halfPeriod:
+    hideControls();
+    // If auto mode is enabled, (re)start the auto cycle from the beginning
+    if (isAuto) startAutoCycle();
     nextToggleTime = performance.now() + halfPeriod;
-    // ensure an initial color state
     applyColor(false);
     scheduleTick();
   }
 
   function stop() {
     running = false;
-    startBtn.disabled = false;
-    stopBtn.disabled = true;
     if (timeoutId != null) {
       clearTimeout(timeoutId);
       timeoutId = null;
     }
+    // stop auto cycling when paused
+    stopAutoCycle();
     applyColor(true);
+    showControls();
   }
 
-  startBtn.addEventListener('click', start);
-  stopBtn.addEventListener('click', stop);
-  hzInput.addEventListener('change', () => {
-    updateHalfPeriod();
-    // if running adjust schedule to use new halfPeriod
-    if (running) {
-      // reset schedule relative to now so change takes effect immediately
-      nextToggleTime = performance.now() + halfPeriod;
-      if (timeoutId != null) {
-        clearTimeout(timeoutId);
-        scheduleTick()
-      }
-
-    }
+  // Toggle on pointer down anywhere except the controls panel
+  document.addEventListener('pointerdown', (e) => {
+    // If the pointer event started inside the controls area, ignore it
+    const el = e.target.closest && e.target.closest('.controls');
+    if (el) return;
+    // Toggle strobo
+    running ? stop() : start();
   });
 
-  fsBtn.addEventListener('click', async () => {
-    try {
-      if (!document.fullscreenElement) await document.documentElement.requestFullscreen();
-      else await document.exitFullscreen();
-    } catch (e) { /* ignore */ }
+  hzInput.addEventListener('change', () => {
+    updateHalfPeriod();
+  });
+
+  // Auto checkbox toggles: disable hz input and control auto cycle when running
+  autoCheckbox.addEventListener('change', () => {
+    isAuto = autoCheckbox.checked;
+    hzInput.disabled = isAuto;
+    if (isAuto) {
+      // reflect first auto value immediately in UI
+      if (running) startAutoCycle();
+      else {
+        // when not running, still update the displayed value so user sees Auto range
+        hzInput.value = String(AUTO_MIN);
+      }
+    } else {
+      stopAutoCycle();
+    }
   });
 
   // keyboard: Space toggles start/stop, Esc stops
