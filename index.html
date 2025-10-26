@@ -58,7 +58,12 @@
   let colorIsWhite = false;
   let nextToggleTime = 0;
   let halfPeriod = 500; // ms, will be updated
-  let timeoutId = null;
+  let timeoutId = null; // used for scheduling ticks
+
+  // Auto-stop timeout (new): ensures animation stops after a maximum duration
+  const AUTO_STOP_MS = 60_000; // 1 minute in ms
+  let autoStopTimeoutId = null;
+
   // auto mode state
   let isAuto = false;
   let autoIntervalId = null;
@@ -137,6 +142,16 @@
     nextToggleTime = performance.now() + halfPeriod;
     applyColor(false);
     scheduleTick();
+
+    // Start (or reset) the 1-minute auto-stop timeout
+    if (autoStopTimeoutId != null) {
+      clearTimeout(autoStopTimeoutId);
+      autoStopTimeoutId = null;
+    }
+    autoStopTimeoutId = setTimeout(() => {
+      // Auto-stop after the maximum allowed duration
+      stop();
+    }, AUTO_STOP_MS);
   }
 
   function stop() {
@@ -144,6 +159,11 @@
     if (timeoutId != null) {
       clearTimeout(timeoutId);
       timeoutId = null;
+    }
+    // Clear the auto-stop timeout to avoid leaks / unexpected behavior
+    if (autoStopTimeoutId != null) {
+      clearTimeout(autoStopTimeoutId);
+      autoStopTimeoutId = null;
     }
     // stop auto cycling when paused
     stopAutoCycle();
